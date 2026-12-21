@@ -547,7 +547,9 @@ function App() {
     const viewerId = getCookie("ds_user_id");
     if (viewerId === null) {
       setState(prevState =>
-        prevState.status === "scanning" ? { ...prevState, isScanningActive: false } : prevState,
+        prevState.status === "scanning"
+          ? { ...prevState, isScanningActive: false, scanIncomplete: true }
+          : prevState,
       );
       setToast({ show: true, text: t(langRef.current, "scanFailedFollowing") });
       return;
@@ -568,18 +570,61 @@ function App() {
       | { readonly ok: true; readonly page: FriendshipsPage }
       | { readonly ok: false; readonly blocked: boolean };
 
-    const fetchViewerFollowerCount = async (targetUserId: string): Promise<number | null> => {
+    type ViewerCountResult =
+      | { readonly ok: true; readonly count: number | null }
+      | { readonly ok: false; readonly blocked: boolean; readonly warning?: string };
+
+    const fetchViewerFollowerCount = async (targetUserId: string): Promise<ViewerCountResult> => {
+      const pageGuard = recordScanPage();
+      if (!pageGuard.ok) {
+        return {
+          ok: false,
+          blocked: false,
+          warning: pageGuard.warning ?? t(langRef.current, "rateLimitPause", Math.ceil(pageGuard.extraDelayMs / 1000)),
+        };
+      }
+      if (pageGuard.extraDelayMs > 0) {
+        const steps = Math.ceil(pageGuard.extraDelayMs / 1000);
+        for (let i = 0; i < steps; i++) {
+          checkScanAccount();
+          await sleep(Math.min(1000, pageGuard.extraDelayMs - i * 1000));
+        }
+      }
+
+      await paceRequest();
+      checkScanAccount();
+
       try {
-        const res = await fetch(`https://www.instagram.com/api/v1/users/${targetUserId}/info/`, {
-          credentials: "same-origin",
-          headers: instagramApiHeaders(),
-        });
+        const res = await fetch(
+          `https://www.instagram.com/api/v1/users/${encodeURIComponent(targetUserId)}/info/`,
+          {
+            credentials: "same-origin",
+            headers: instagramApiHeaders(),
+          },
+        );
         rememberWwwClaim(res);
         const contentType = res.headers.get("content-type") || "";
-        if (!res.ok || !/json/i.test(contentType)) {
-          return null;
+        const text = await res.text().catch(() => "");
+        const isThrottleOrBlock =
+          res.status === 429 ||
+          !/json/i.test(contentType) ||
+          /feedback_required|checkpoint|login_required|rate limit|please wait/i.test(text);
+        if (isThrottleOrBlock) {
+          console.error("Viewer follower count check throttled/blocked:", res.status, contentType);
+          setBlockedUntil(Date.now() + BLOCKED_COOLDOWN_MS);
+          return { ok: false, blocked: true };
         }
-        const data = await res.json();
+        if (!res.ok) {
+          return { ok: true, count: null };
+        }
+        let data: any;
+        try {
+          data = JSON.parse(text);
+        } catch {
+          console.error("Viewer follower count check returned invalid JSON.");
+          setBlockedUntil(Date.now() + BLOCKED_COOLDOWN_MS);
+          return { ok: false, blocked: true };
+        }
         const user = data?.user;
         const count =
           typeof user?.follower_count === "number"
@@ -587,10 +632,16 @@ function App() {
             : typeof user?.edge_followed_by?.count === "number"
               ? user.edge_followed_by.count
               : null;
-        return count !== null && Number.isFinite(count) && count >= 0 ? count : null;
+        return {
+          ok: true,
+          count: count !== null && Number.isFinite(count) && count >= 0 ? count : null,
+        };
       } catch (e) {
+        if (e === scanAccountChanged) {
+          throw e;
+        }
         console.warn("Could not fetch viewer follower count:", e);
-        return null;
+        return { ok: true, count: null };
       }
     };
 
@@ -631,6 +682,7 @@ function App() {
                 usersCount: page.users?.length ?? 0,
               },
             );
+            setBlockedUntil(Date.now() + BLOCKED_COOLDOWN_MS);
             return { ok: false, blocked: true };
           }
           return { ok: true, page };
@@ -837,9 +889,22 @@ function App() {
         return;
       }
 
-      // Count sanity check (at most 1 extra request per scan; fails open when count is unknown).
-      const expectedFollowerCount = await fetchViewerFollowerCount(viewerId);
+      // Count sanity check (at most 1 extra request per scan; fails open only on benign unknown count).
+      const viewerCountResult = await fetchViewerFollowerCount(viewerId);
       checkScanAccount();
+      if (!viewerCountResult.ok) {
+        setState(prevState =>
+          prevState.status === "scanning"
+            ? { ...prevState, isScanningActive: false, scanIncomplete: true }
+            : prevState,
+        );
+        setToast({
+          show: true,
+          text: viewerCountResult.warning ?? t(langRef.current, "scanFailedFollowers"),
+        });
+        return;
+      }
+      const expectedFollowerCount = viewerCountResult.count;
       if (expectedFollowerCount === null) {
         console.warn("Could not read viewer follower count; skipping count sanity check (fail open).");
       } else if (!isFollowerCountPlausible(uniqueFollowerKeys.size, expectedFollowerCount)) {
@@ -912,7 +977,9 @@ function App() {
 
       if (!followingCompleted && checkedCount === 0) {
         setState(prevState =>
-          prevState.status === "scanning" ? { ...prevState, isScanningActive: false } : prevState,
+          prevState.status === "scanning"
+            ? { ...prevState, isScanningActive: false, scanIncomplete: true }
+            : prevState,
         );
         setToast({
           show: true,
