@@ -875,6 +875,40 @@ function App() {
       const followerIndex = createFollowerIndex();
       const uniqueFollowerKeys = new Set<string>();
       let followersCount = 0;
+      let followersWerePartial = false;
+
+      const abortFollowersScan = (warningText?: string) => {
+        setState(prevState =>
+          prevState.status === "scanning"
+            ? { ...prevState, isScanningActive: false, scanIncomplete: true }
+            : prevState,
+        );
+        setToast({
+          show: true,
+          text: warningText ?? t(langRef.current, "scanFailedFollowers"),
+        });
+      };
+
+      const promptContinueWithPartialFollowers = (expectedCount: number | null): boolean => {
+        if (uniqueFollowerKeys.size === 0 || getBlockedUntil() > Date.now()) {
+          return false;
+        }
+        const expectedNote = expectedCount !== null ? ` (expected ~${expectedCount})` : "";
+        const shouldContinue = window.confirm(
+          `Instagram stopped loading followers early with ${uniqueFollowerKeys.size} loaded${expectedNote}.\n\n` +
+            `Do you want to continue scanning using ONLY these ${uniqueFollowerKeys.size} followers?\n\n` +
+            `WARNING: Real followers missing from this list will show up as non-followers. ` +
+            `Mass unfollow will stay disabled and this scan will NOT be saved to cache.`,
+        );
+        if (!shouldContinue) {
+          return false;
+        }
+        followersWerePartial = true;
+        console.warn(
+          `Continuing scan with partial followers list (${uniqueFollowerKeys.size} loaded${expectedNote}).`,
+        );
+        return true;
+      };
 
       const indexFollowersPage = async (pageUsers: readonly RawFriendshipUser[]): Promise<boolean> => {
         for (const user of pageUsers) {
@@ -914,53 +948,32 @@ function App() {
       checkScanAccount();
 
       if (!followersCompleted) {
-        // If followers list could not be fully loaded, aborting is mandatory.
-        // Proceeding with an incomplete follower index would cause true followers
-        // to be falsely flagged as unfollowers.
-        setState(prevState =>
-          prevState.status === "scanning"
-            ? { ...prevState, isScanningActive: false, scanIncomplete: true }
-            : prevState,
-        );
-        setToast({
-          show: true,
-          text: t(langRef.current, "scanFailedFollowers"),
-        });
-        return;
-      }
-
-      // Count sanity check (at most 1 extra request per scan; fails open only on benign unknown count).
-      const viewerCountResult = await fetchViewerFollowerCount(viewerId);
-      checkScanAccount();
-      if (!viewerCountResult.ok) {
-        setState(prevState =>
-          prevState.status === "scanning"
-            ? { ...prevState, isScanningActive: false, scanIncomplete: true }
-            : prevState,
-        );
-        setToast({
-          show: true,
-          text: viewerCountResult.warning ?? t(langRef.current, "scanFailedFollowers"),
-        });
-        return;
-      }
-      const expectedFollowerCount = viewerCountResult.count;
-      if (expectedFollowerCount === null) {
-        console.warn("Could not read viewer follower count; skipping count sanity check (fail open).");
-      } else if (!isFollowerCountPlausible(uniqueFollowerKeys.size, expectedFollowerCount)) {
-        console.error(
-          `Stopping scan: indexed ${uniqueFollowerKeys.size} followers, expected ~${expectedFollowerCount}.`,
-        );
-        setState(prevState =>
-          prevState.status === "scanning"
-            ? { ...prevState, isScanningActive: false, scanIncomplete: true }
-            : prevState,
-        );
-        setToast({
-          show: true,
-          text: t(langRef.current, "scanFailedFollowers"),
-        });
-        return;
+        // Default safe action is to abort. Only proceed if user explicitly confirms
+        // and we are not in an active cooldown lock with non-empty followers.
+        if (!promptContinueWithPartialFollowers(null)) {
+          abortFollowersScan();
+          return;
+        }
+      } else {
+        // Count sanity check (at most 1 extra request per scan; fails open only on benign unknown count).
+        const viewerCountResult = await fetchViewerFollowerCount(viewerId);
+        checkScanAccount();
+        if (!viewerCountResult.ok) {
+          abortFollowersScan(viewerCountResult.warning);
+          return;
+        }
+        const expectedFollowerCount = viewerCountResult.count;
+        if (expectedFollowerCount === null) {
+          console.warn("Could not read viewer follower count; skipping count sanity check (fail open).");
+        } else if (!isFollowerCountPlausible(uniqueFollowerKeys.size, expectedFollowerCount)) {
+          console.error(
+            `Stopping scan: indexed ${uniqueFollowerKeys.size} followers, expected ~${expectedFollowerCount}.`,
+          );
+          if (!promptContinueWithPartialFollowers(expectedFollowerCount)) {
+            abortFollowersScan();
+            return;
+          }
+        }
       }
 
       const uniqueFollowerIdEntries = Array.from(followerIndex.ids, id => ({ id }));
@@ -1031,7 +1044,7 @@ function App() {
       const nonFollowers = computeNonFollowers(uniqueFollowerIdEntries, allFollowingNodes).filter(
         user => !(user.username && followerIndex.usernames.has(user.username.trim().toLowerCase())),
       );
-      const scanIsComplete = followingCompleted;
+      const scanIsComplete = !followersWerePartial && followingCompleted;
 
       if (scanIsComplete) {
         saveCachedScanResults(nonFollowers, viewerId);
