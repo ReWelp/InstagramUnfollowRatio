@@ -88,22 +88,24 @@ test('classifyFollowersPage: empty page behavior across has_more and isFirstPage
     assert.equal(isFollowersWalkComplete({ users: [], has_more: true, next_max_id: 'c1' }, isFirstPage), false);
   }
 
-  // has_more === false: always complete (explicitly finished)
+  // has_more === false without cursor: always complete (explicitly finished)
   for (const isFirstPage of [true, false]) {
     assert.equal(classifyFollowersPage({ users: [], has_more: false }, isFirstPage), 'complete');
-    assert.equal(classifyFollowersPage({ users: [], has_more: false, next_max_id: 'c1' }, isFirstPage), 'complete');
     assert.equal(isFollowersWalkComplete({ users: [], has_more: false }, isFirstPage), true);
   }
 
-  // has_more === undefined: first empty page completes (0-follower account), non-first retries
-  assert.equal(classifyFollowersPage({ users: [] }, true), 'complete');
-  assert.equal(isFollowersWalkComplete({ users: [] }, true), true);
-  assert.equal(classifyFollowersPage({ users: undefined }, true), 'complete');
+  // has_more === undefined without cursor: complete on both first and non-first pages
+  // (never retry_incomplete on omitted has_more + no cursor; count check catches silent truncation)
+  for (const isFirstPage of [true, false]) {
+    assert.equal(classifyFollowersPage({ users: [] }, isFirstPage), 'complete');
+    assert.equal(isFollowersWalkComplete({ users: [] }, isFirstPage), true);
+    assert.equal(classifyFollowersPage({ users: undefined }, isFirstPage), 'complete');
+  }
 
-  assert.equal(classifyFollowersPage({ users: [] }, false), 'retry_incomplete');
-  assert.equal(isFollowersWalkComplete({ users: [] }, false), false);
+  // Empty page with cursor (has_more !== true): retry_incomplete
   assert.equal(classifyFollowersPage({ users: [], next_max_id: 'c1' }, false), 'retry_incomplete');
-  assert.equal(classifyFollowersPage({ users: undefined }, false), 'retry_incomplete');
+  assert.equal(isFollowersWalkComplete({ users: [], next_max_id: 'c1' }, false), false);
+  assert.equal(classifyFollowersPage({ users: [], next_max_id: 'c1' }, true), 'retry_incomplete');
 });
 
 test('classifyFollowersPage: non-empty pages continue vs complete', () => {
