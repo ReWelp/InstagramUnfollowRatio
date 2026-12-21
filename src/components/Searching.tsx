@@ -176,6 +176,8 @@ export const Searching = ({
                 onChange={(e) => {
                   const checked = e.currentTarget.checked;
                   if (state.selectedResults.length > 0 && !confirm(t(lang, "filterClearConfirm"))) {
+                    // Force re-render so the controlled checkbox resyncs after cancelling confirm.
+                    setState({ ...state });
                     return;
                   }
                   onCustomFilterChange({ ...customFilter, showBadRatioOnly: checked }, true);
@@ -276,6 +278,8 @@ export const Searching = ({
                 onChange={(e) => {
                   const checked = e.currentTarget.checked;
                   if (state.selectedResults.length > 0 && !confirm(t(lang, "filterClearConfirm"))) {
+                    // Force re-render so the controlled checkbox resyncs after cancelling confirm.
+                    setState({ ...state });
                     return;
                   }
                   onCustomFilterChange({ ...customFilter, showAutoUnfollowOnly: checked }, true);
@@ -309,9 +313,9 @@ export const Searching = ({
           <div className="sidebar-buttons-grid">
             <button
               className="button-secondary danger-text"
-              disabled={Boolean(state.isScanningActive) || unfollowCandidates.length === 0}
+              disabled={Boolean(state.isScanningActive) || !usersForDisplay.some(u => autoUnfollowIds.has(u.id))}
               onClick={() => {
-                const candidateUsers = unfollowCandidates.map(c => c.user);
+                const candidateUsers = usersForDisplay.filter(u => autoUnfollowIds.has(u.id));
                 const currentIds = new Set(state.selectedResults.map(u => u.id));
                 const toAdd = candidateUsers.filter(u => !currentIds.has(u.id));
                 setState({ ...state, selectedResults: [...state.selectedResults, ...toAdd] });
@@ -390,6 +394,7 @@ export const Searching = ({
             <button
               type="button"
               className="button-secondary"
+              disabled={Boolean(state.isScanningActive)}
               onClick={() => exportFollowHistory()}
               title="Export follow history to a JSON file for backup"
             >
@@ -398,6 +403,7 @@ export const Searching = ({
             <button
               type="button"
               className="button-secondary"
+              disabled={Boolean(state.isScanningActive)}
               onClick={() => importFileInputRef.current?.click()}
               title="Import follow history from a backup JSON file"
             >
@@ -407,10 +413,11 @@ export const Searching = ({
               ref={importFileInputRef}
               type="file"
               accept=".json"
+              disabled={Boolean(state.isScanningActive)}
               style={{ display: "none" }}
               onChange={(e) => {
                 const file = e.currentTarget.files?.[0];
-                if (!file) return;
+                if (!file || state.isScanningActive) return;
                 importFollowHistory(
                   file,
                   (count) => {
@@ -427,6 +434,7 @@ export const Searching = ({
             <button
               type="button"
               className="button-secondary danger-text"
+              disabled={Boolean(state.isScanningActive)}
               onClick={() => {
                 const confirmed = confirm(
                   "⚠️ Clear Follow History?\n\n" +
@@ -447,6 +455,7 @@ export const Searching = ({
           {state.selectedResults.length > 0 && (
             <button
               className="button-secondary sidebar-whitelist-action"
+              disabled={Boolean(state.isScanningActive)}
               onClick={handleSelectedWhitelistAction}
             >
               {state.currentTab === "non_whitelisted" ? t(lang, "addToWhitelist") : t(lang, "removeFromWhitelist")} ({state.selectedResults.length})
@@ -495,6 +504,7 @@ export const Searching = ({
           <div className="sidebar-footer-controls">
             <button
               className="button-control button-pause"
+              disabled={!state.isScanningActive}
               onClick={pauseScan}
             >
               {scanningPaused ? t(lang, "resume") : t(lang, "pause")}
@@ -632,6 +642,9 @@ export const Searching = ({
                       // Prevent selecting result when trying to add to whitelist.
                       e.preventDefault();
                       e.stopPropagation();
+                      if (state.isScanningActive) {
+                        return;
+                      }
                       let whitelistedResults: readonly UserNode[] = [];
                       switch (state.currentTab) {
                         case "non_whitelisted":
@@ -650,7 +663,11 @@ export const Searching = ({
                           assertUnreachable(state.currentTab);
                       }
                       saveWhitelist(whitelistedResults);
-                      setState({ ...state, whitelistedResults });
+                      setState({
+                        ...state,
+                        whitelistedResults,
+                        selectedResults: state.selectedResults.filter(result => result.id !== user.id),
+                      });
                     }}
                   >
                     <img
@@ -703,6 +720,7 @@ export const Searching = ({
                   <button
                     type="button"
                     className={`track-follow-button ${followEntry ? "tracked" : ""}`}
+                    disabled={Boolean(state.isScanningActive)}
                     onClick={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
@@ -717,6 +735,7 @@ export const Searching = ({
                   <button
                     type="button"
                     className={`whitelist-star-button ${isWhitelisted ? "active" : ""}`}
+                    disabled={Boolean(state.isScanningActive)}
                     onClick={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
@@ -724,7 +743,11 @@ export const Searching = ({
                         ? state.whitelistedResults.filter(r => r.id !== user.id)
                         : [...state.whitelistedResults, user];
                       saveWhitelist(whitelistedResults);
-                      setState({ ...state, whitelistedResults });
+                      setState({
+                        ...state,
+                        whitelistedResults,
+                        selectedResults: state.selectedResults.filter(result => result.id !== user.id),
+                      });
                     }}
                     title={isWhitelisted ? t(lang, "removeFromWhitelist") : t(lang, "addToWhitelist")}
                   >
