@@ -1,8 +1,6 @@
-import { sleep } from './utils';
+import { instagramApiHeaders, rememberWwwClaim, sleep } from './utils';
 import { getRatioCacheEntry, setRatioCacheEntry } from './ratio-cache';
 import { recordRatioFetch } from './session-guard';
-
-const IG_APP_ID = '936619743392459';
 
 export interface RatioCounts {
   readonly follower_count: number;
@@ -11,11 +9,7 @@ export interface RatioCounts {
 }
 
 function buildHeaders(): Record<string, string> {
-  return {
-    'X-IG-App-ID': IG_APP_ID,
-    'X-Requested-With': 'XMLHttpRequest',
-    'Accept': '*/*',
-  };
+  return instagramApiHeaders();
 }
 
 export function isHtmlOrBlockedResponse(response: Response, bodyText: string): boolean {
@@ -48,6 +42,7 @@ async function tryWebProfileInfo(username: string): Promise<Omit<RatioCounts, 'f
       `https://www.instagram.com/api/v1/users/web_profile_info/?username=${encodeURIComponent(username)}`,
       { headers: buildHeaders(), credentials: 'include' },
     );
+    rememberWwwClaim(res);
     const text = await res.text();
     if (isHtmlOrBlockedResponse(res, text)) {
       return null;
@@ -66,6 +61,7 @@ async function tryUserInfo(userId: string): Promise<Omit<RatioCounts, 'fetched_a
       headers: buildHeaders(),
       credentials: 'include',
     });
+    rememberWwwClaim(res);
     const text = await res.text();
     if (isHtmlOrBlockedResponse(res, text)) {
       return null;

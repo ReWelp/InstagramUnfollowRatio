@@ -79,3 +79,39 @@ export function formatCoefficient(c: number | null): string {
   if (!isFinite(c)) return "∞";
   return c.toFixed(2);
 }
+
+export interface CustomScanFilter {
+  readonly showBadRatioOnly: boolean;
+  readonly badRatioThreshold: number;
+  readonly showAutoUnfollowOnly: boolean;
+}
+
+export const DEFAULT_CUSTOM_SCAN_FILTER: CustomScanFilter = {
+  showBadRatioOnly: false,
+  badRatioThreshold: DEFAULT_BAD_RATIO_THRESHOLD,
+  showAutoUnfollowOnly: false,
+};
+
+export function applyCustomFilters<
+  T extends { readonly id: string; readonly follower_count?: number; readonly following_count?: number },
+>(
+  users: readonly T[],
+  customFilter: CustomScanFilter,
+  autoUnfollowIds?: ReadonlySet<string>,
+): readonly T[] {
+  if (!customFilter.showBadRatioOnly && !customFilter.showAutoUnfollowOnly) {
+    return users;
+  }
+  return users.filter(user => {
+    if (
+      customFilter.showBadRatioOnly &&
+      !hasBadRatio(user.follower_count, user.following_count, customFilter.badRatioThreshold)
+    ) {
+      return false;
+    }
+    if (customFilter.showAutoUnfollowOnly && autoUnfollowIds && !autoUnfollowIds.has(user.id)) {
+      return false;
+    }
+    return true;
+  });
+}

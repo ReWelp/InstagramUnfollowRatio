@@ -1,8 +1,6 @@
 import { updateFollowEntry, saveFollowHistory } from './follow-history-manager';
 import { FollowHistoryEntry } from '../model/follow-history';
-import { sleep } from './utils';
-
-const IG_APP_ID = '936619743392459';
+import { instagramApiHeaders, rememberWwwClaim, sleep } from './utils';
 
 interface FeedItem {
   readonly taken_at?: number;
@@ -21,10 +19,11 @@ export async function checkUserPostedSince(
     const res = await fetch(
       `https://www.instagram.com/api/v1/feed/user/${userId}/?count=3`,
       {
-        headers: { 'X-IG-App-ID': IG_APP_ID },
+        headers: instagramApiHeaders(),
         credentials: 'include',
       },
     );
+    rememberWwwClaim(res);
 
     if (!res.ok) {
       return null;

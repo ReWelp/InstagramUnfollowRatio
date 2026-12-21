@@ -47,6 +47,40 @@ import { Unfollowing } from "./components/Unfollowing";
 import { Timings } from "./model/timings";
 import { getBlockedUntil, loadCachedScanResults, loadTimings, loadWhitelist, saveCachedScanResults, saveTimings, saveWhitelist, setBlockedUntil } from "./utils/whitelist-manager";
 import { getInitialLanguage, Language, saveLanguage, t } from "./utils/i18n";
+import { applyCustomFilters, CustomScanFilter, DEFAULT_CUSTOM_SCAN_FILTER } from "./ratio";
+import { getRecentFollows } from "./utils/follow-history-manager";
+import { getUnfollowCandidates, UnfollowCandidate } from "./utils/auto-unfollow-logic";
+import { installFollowTracker, onFollowHistoryChange } from "./utils/follow-tracker";
+import { enrichFollowHistoryWithPosts } from "./utils/post-checker";
+import {
+  syncFollowHistoryFromFollowingList,
+  trackFollowNow,
+  getFollowEntryForUser,
+} from "./utils/follow-date-sync";
+import { fetchUserRatioCounts, RatioEnrichmentResult, needsRatioRefresh } from "./utils/ratio-fetcher";
+import { getRatioCacheEntry, pruneRatioCache } from "./utils/ratio-cache";
+import { recordScriptRun, recordScanPage, sessionJitter, getSessionStats } from "./utils/session-guard";
+
+// Prune stale ratio cache entries once per page load.
+pruneRatioCache();
+
+function recalculateUnfollowCandidates(results: readonly UserNode[]): readonly UnfollowCandidate[] {
+  const recentFollows = getRecentFollows(96);
+  return getUnfollowCandidates(results, recentFollows);
+}
+
+function preloadCachedRatio(node: UserNode): UserNode {
+  const cachedRatio = getRatioCacheEntry(node.id);
+  if (!cachedRatio) {
+    return node;
+  }
+  return {
+    ...node,
+    follower_count: node.follower_count ?? cachedRatio.follower_count,
+    following_count: node.following_count ?? cachedRatio.following_count,
+    ratio_last_fetched: node.ratio_last_fetched ?? cachedRatio.fetched_at,
+  };
+}
 
 const LOCAL_PREVIEW_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
 const isLocalPreview = LOCAL_PREVIEW_HOSTS.has(location.hostname);
@@ -149,6 +183,9 @@ function App() {
   );
 
   const [lang, setLang] = useState<Language>(() => getInitialLanguage());
+  const [unfollowCandidates, setUnfollowCandidates] = useState<readonly UnfollowCandidate[]>([]);
+  const [followHistoryVersion, setFollowHistoryVersion] = useState(0);
+  const [customFilter, setCustomFilter] = useState<CustomScanFilter>(DEFAULT_CUSTOM_SCAN_FILTER);
 
   // The scan / unfollow effects run for minutes and only re-run on status
   // changes, so they read language and timings through refs to pick up
@@ -157,6 +194,31 @@ function App() {
   langRef.current = lang;
   const timingsRef = React.useRef(timings);
   timingsRef.current = timings;
+  const scanResultsRef = React.useRef<readonly UserNode[]>([]);
+  scanResultsRef.current = state.status === "scanning" ? state.results : [];
+  const scanCompletedLiveRef = React.useRef(false);
+  const ratioEnrichingRef = React.useRef(false);
+
+  // Track follows/unfollows made on Instagram while this script runs.
+  useEffect(() => {
+    installFollowTracker();
+    return onFollowHistoryChange(() => {
+      setFollowHistoryVersion(prev => prev + 1);
+      if (scanResultsRef.current.length > 0) {
+        setUnfollowCandidates(recalculateUnfollowCandidates(scanResultsRef.current));
+      }
+    });
+  }, []);
+
+  // Recompute auto-unfollow candidates whenever scan results or follow history change.
+  const scanResultsForCandidates = state.status === "scanning" ? state.results : null;
+  useEffect(() => {
+    if (!scanResultsForCandidates || scanResultsForCandidates.length === 0) {
+      setUnfollowCandidates([]);
+      return;
+    }
+    setUnfollowCandidates(recalculateUnfollowCandidates(scanResultsForCandidates));
+  }, [scanResultsForCandidates, followHistoryVersion]);
 
   const [scanningPaused, setScanningPaused] = useState(false);
   const scanningPausedRef = React.useRef(false);
@@ -206,6 +268,7 @@ function App() {
     if (!cached || cached.results.length === 0) {
       return;
     }
+    scanCompletedLiveRef.current = false;
     const whitelistedResults = loadWhitelist();
     setState({
       status: "scanning",
@@ -214,7 +277,7 @@ function App() {
       currentTab: "non_whitelisted",
       percentage: 100,
       isScanningActive: false,
-      results: cached.results,
+      results: cached.results.map(preloadCachedRatio),
       selectedResults: [],
       whitelistedResults,
       filter: {
@@ -261,6 +324,25 @@ function App() {
       });
       return;
     }
+    // Session guard: enforce run gap + daily limit without blocking the UI thread.
+    const guardResult = recordScriptRun();
+    if (!guardResult.ok) {
+      setToast({ show: true, text: guardResult.warning ?? t(lang, "rateLimitPause", Math.ceil(guardResult.extraDelayMs / 1000)) });
+      return;
+    }
+    if (guardResult.warning) {
+      setToast({ show: true, text: guardResult.warning });
+      await sleep(3000);
+    }
+    const stats = getSessionStats();
+    if (stats.runCount > 1) {
+      setToast({
+        show: true,
+        text: `📊 Today: ${stats.runCount} runs · ${stats.scanPages} pages · ${stats.ratioFetches} ratio fetches`,
+      });
+      await sleep(2500);
+    }
+    scanCompletedLiveRef.current = false;
     const whitelistedResults = loadWhitelist();
     setState({
       status: "scanning",
@@ -335,16 +417,32 @@ function App() {
     }
   };
 
+  const handleCustomFilterChange = (next: CustomScanFilter, clearSelection = false) => {
+    setCustomFilter(next);
+    if (clearSelection && state.status === "scanning") {
+      setState({
+        ...state,
+        page: 1,
+        selectedResults: [],
+      });
+    }
+  };
+
   const toggleAllUsers = (e: ChangeEvent<HTMLInputElement>) => {
     if (state.status !== "scanning") {
       return;
     }
-    const displayed = getUsersForDisplay(
-      state.results,
-      state.whitelistedResults,
-      state.currentTab,
-      state.searchTerm,
-      state.filter,
+    const autoUnfollowIds = new Set(unfollowCandidates.map(c => c.user.id));
+    const displayed = applyCustomFilters(
+      getUsersForDisplay(
+        state.results,
+        state.whitelistedResults,
+        state.currentTab,
+        state.searchTerm,
+        state.filter,
+      ),
+      customFilter,
+      autoUnfollowIds,
     );
     if (e.currentTarget.checked) {
       const currentIds = new Set(state.selectedResults.map(u => u.id));
@@ -367,13 +465,18 @@ function App() {
     if (state.status !== "scanning") {
       return;
     }
+    const autoUnfollowIds = new Set(unfollowCandidates.map(c => c.user.id));
     const pageUsers = getCurrentPageUnfollowers(
-      getUsersForDisplay(
-        state.results,
-        state.whitelistedResults,
-        state.currentTab,
-        state.searchTerm,
-        state.filter,
+      applyCustomFilters(
+        getUsersForDisplay(
+          state.results,
+          state.whitelistedResults,
+          state.currentTab,
+          state.searchTerm,
+          state.filter,
+        ),
+        customFilter,
+        autoUnfollowIds,
       ),
       state.page,
     );
@@ -517,7 +620,7 @@ function App() {
         console.info("Scan paused");
       }
 
-      await sleep(Math.floor(Math.random() * 700) + 300);
+      await sleep(Math.floor(Math.random() * 700) + 300 + sessionJitter());
       await sleep(Math.floor(Math.random() * (timingsRef.current.timeBetweenSearchCycles - timingsRef.current.timeBetweenSearchCycles * 0.7)) + timingsRef.current.timeBetweenSearchCycles);
 
       requestsSinceLongSleep++;
@@ -579,6 +682,19 @@ function App() {
           return false;
         }
         maxId = page.next_max_id;
+
+        const pageGuard = recordScanPage();
+        if (!pageGuard.ok) {
+          setToast({ show: true, text: pageGuard.warning ?? t(langRef.current, "rateLimitPause", Math.ceil(pageGuard.extraDelayMs / 1000)) });
+          return false;
+        }
+        if (pageGuard.extraDelayMs > 0) {
+          const steps = Math.ceil(pageGuard.extraDelayMs / 1000);
+          for (let i = 0; i < steps; i++) {
+            checkScanAccount();
+            await sleep(Math.min(1000, pageGuard.extraDelayMs - i * 1000));
+          }
+        }
 
         await paceRequest();
       }
@@ -657,7 +773,7 @@ function App() {
         for (const user of pageUsers) {
           const followsViewer = isUserInFollowerIndex(followerIndex, user);
           if (!followsViewer) {
-            nonFollowersBatch.push(rawFriendshipUserToUserNode(user, false));
+            nonFollowersBatch.push(preloadCachedRatio(rawFriendshipUserToUserNode(user, false)));
           }
           checkedCount++;
         }
@@ -709,6 +825,7 @@ function App() {
         saveCachedScanResults(nonFollowers, viewerId);
         setCachedScan({ results: nonFollowers, timestamp: Date.now() });
       }
+      scanCompletedLiveRef.current = scanIsComplete;
 
       setState(prevState => {
         if (prevState.status !== "scanning") {
@@ -745,14 +862,227 @@ function App() {
         return;
       }
       scanningPausedRef.current = false;
+      scanCompletedLiveRef.current = false;
       setScanningPaused(false);
       setCachedScan(loadCachedScanResults());
+      setUnfollowCandidates([]);
+      setCustomFilter(DEFAULT_CUSTOM_SCAN_FILTER);
       setState({ status: "initial" });
       setToast({ show: true, text: t(langRef.current, "scanAccountChanged") });
     });
     // Dependency array not entirely legit, but works this way. TODO: Find a way to fix.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.status]);
+
+  // Ratio enrichment helper: sequential small batches, 4h cache first, stops immediately on rate limit.
+  const enrichWithRatioData = async (isCancelled: () => boolean): Promise<RatioEnrichmentResult> => {
+    if (ratioEnrichingRef.current) {
+      return { enriched: 0, failed: 0, skipped: 0, fromCache: 0, rateLimited: false };
+    }
+    ratioEnrichingRef.current = true;
+    try {
+      const usersToEnrich = scanResultsRef.current.filter(u => needsRatioRefresh(u));
+      if (usersToEnrich.length === 0) {
+        return { enriched: 0, failed: 0, skipped: 0, fromCache: 0, rateLimited: false };
+      }
+
+      const BATCH_SIZE = 2;
+      const BASE_DELAY_MS = 2500;
+      let enriched = 0;
+      let fromCache = 0;
+      let failed = 0;
+      let rateLimited = false;
+
+      for (let i = 0; i < usersToEnrich.length && !isCancelled(); i += BATCH_SIZE) {
+        const batch = usersToEnrich.slice(i, i + BATCH_SIZE);
+
+        for (const user of batch) {
+          if (isCancelled()) break;
+          try {
+            const { counts, rateLimited: hitLimit, fromCache: cached } = await fetchUserRatioCounts(user.id, user.username);
+            if (isCancelled()) break;
+
+            if (counts) {
+              enriched += 1;
+              if (cached) fromCache += 1;
+              setState(prev => {
+                if (prev.status !== "scanning") return prev;
+                return {
+                  ...prev,
+                  results: prev.results.map(u =>
+                    u.id === user.id
+                      ? { ...u, follower_count: counts.follower_count, following_count: counts.following_count, ratio_last_fetched: counts.fetched_at }
+                      : u,
+                  ),
+                };
+              });
+              if (cached) {
+                continue;
+              }
+            } else {
+              failed += 1;
+              if (hitLimit) {
+                rateLimited = true;
+                break;
+              }
+              console.warn(`Could not fetch ratio for ${user.username}`);
+            }
+          } catch (e) {
+            failed += 1;
+            console.warn(`Could not fetch ratio for ${user.username}`, e);
+          }
+
+          await sleep(300 + sessionJitter());
+        }
+
+        if (rateLimited || isCancelled()) {
+          break;
+        }
+
+        if (enriched > 0 && enriched % 10 === 0) {
+          setToast({ show: true, text: `Ratios: ${enriched} loaded (${fromCache} from cache)…` });
+        }
+
+        if (i + BATCH_SIZE < usersToEnrich.length) {
+          await sleep(BASE_DELAY_MS + Math.random() * 1500 + sessionJitter());
+        }
+      }
+
+      const remaining = scanResultsRef.current.filter(u => needsRatioRefresh(u)).length;
+      return { enriched, failed, skipped: remaining, fromCache, rateLimited };
+    } finally {
+      ratioEnrichingRef.current = false;
+    }
+  };
+
+  // Run ratio enrichment once after a completed live scan (never on cached load, preview, or incomplete scan).
+  const isLiveScanComplete =
+    state.status === "scanning" &&
+    state.percentage === 100 &&
+    !state.isScanningActive &&
+    !state.scanIncomplete &&
+    !isLocalPreview &&
+    state.results.length > 0;
+
+  useEffect(() => {
+    if (!isLiveScanComplete || !scanCompletedLiveRef.current) {
+      return;
+    }
+    scanCompletedLiveRef.current = false;
+    let cancelled = false;
+
+    const runPostScanRatios = async () => {
+      await sleep(8000);
+      if (cancelled) return;
+      const missing = scanResultsRef.current.filter(u => needsRatioRefresh(u)).length;
+      if (missing > 0) {
+        setToast({ show: true, text: `Loading ratios for ${missing} profiles…` });
+        const ratioResult = await enrichWithRatioData(() => cancelled);
+        if (cancelled) return;
+        if (ratioResult.rateLimited) {
+          setToast({
+            show: true,
+            text: `⚠️ Instagram limited ratio requests (${ratioResult.enriched} ok, ${ratioResult.fromCache} from cache). Wait 15–30 min, then use Retry Ratios.`,
+          });
+        } else if (ratioResult.skipped > 0) {
+          setToast({
+            show: true,
+            text: `Ratios: ${ratioResult.enriched} loaded (${ratioResult.fromCache} cached), ${ratioResult.skipped} still missing.`,
+          });
+        } else {
+          const cacheNote = ratioResult.fromCache > 0 ? ` (${ratioResult.fromCache} from cache ⚡)` : "";
+          setToast({ show: true, text: `Ratios loaded for ${ratioResult.enriched} profiles${cacheNote}.` });
+        }
+      } else {
+        const allCached = scanResultsRef.current.filter(
+          u => u.follower_count != null && u.following_count != null,
+        ).length;
+        if (allCached > 0) {
+          setToast({ show: true, text: `⚡ All ${allCached} ratio profiles loaded from cache (no extra requests).` });
+        }
+      }
+    };
+
+    runPostScanRatios();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLiveScanComplete]);
+
+  const handleBumpFollowHistory = () => {
+    setFollowHistoryVersion(prev => prev + 1);
+  };
+
+  const handleSyncFollowHistory = async () => {
+    if (state.status !== "scanning" || state.results.length === 0 || state.scanIncomplete) {
+      return;
+    }
+
+    setToast({ show: true, text: "Syncing follow dates…" });
+    const added = await syncFollowHistoryFromFollowingList(
+      state.results,
+      Date.now(),
+      progress => {
+        setToast({
+          show: true,
+          text: `${progress.phase} (${progress.current}/${progress.total})`,
+        });
+      },
+    );
+
+    // Do NOT prune follow history to state.results: upstream results contain only non-followers.
+    const recentFollows = getRecentFollows(96);
+    if (recentFollows.length > 0) {
+      await enrichFollowHistoryWithPosts(recentFollows, () => {
+        setFollowHistoryVersion(prev => prev + 1);
+      });
+    }
+
+    setFollowHistoryVersion(prev => prev + 1);
+    setToast({ show: true, text: `Synced ${added} follow date(s).` });
+  };
+
+  const handleTrackFollow = (user: UserNode) => {
+    const existing = getFollowEntryForUser(user.id);
+    if (existing) {
+      const ok = window.confirm(
+        "Reset follow time to now?\n\nThis restarts the 24h/48h auto-unfollow timers. Ego/Aura will not apply until 24 hours after this reset.",
+      );
+      if (!ok) {
+        return;
+      }
+    }
+    trackFollowNow(user.id, user.username);
+    setFollowHistoryVersion(prev => prev + 1);
+  };
+
+  const handleRetryRatioFetch = async () => {
+    if (state.status !== "scanning" || state.results.length === 0 || state.scanIncomplete) {
+      return;
+    }
+    const missing = state.results.filter(u => needsRatioRefresh(u)).length;
+    if (missing === 0) {
+      setToast({ show: true, text: "⚡ All profiles already have ratio data (served from cache)." });
+      return;
+    }
+    setToast({ show: true, text: `Retrying ratios for ${missing} profiles…` });
+    const ratioResult = await enrichWithRatioData(() => false);
+    if (ratioResult.rateLimited) {
+      setToast({
+        show: true,
+        text: `⚠️ Still rate-limited (${ratioResult.enriched} loaded, ${ratioResult.fromCache} from cache). Wait 15–30 min before retrying.`,
+      });
+    } else {
+      const cacheNote = ratioResult.fromCache > 0 ? ` (${ratioResult.fromCache} from cache ⚡)` : "";
+      setToast({
+        show: true,
+        text: ratioResult.skipped > 0
+          ? `Loaded ${ratioResult.enriched}${cacheNote}; ${ratioResult.skipped} still missing.`
+          : `Loaded ratios for ${ratioResult.enriched} profiles${cacheNote}.`,
+      });
+    }
+  };
 
   useEffect(() => {
     const unfollow = async () => {
@@ -875,6 +1205,14 @@ function App() {
         UserCheckIcon={UserCheckIcon}
         UserUncheckIcon={UserUncheckIcon}
         lang={lang}
+        customFilter={customFilter}
+        onCustomFilterChange={handleCustomFilterChange}
+        unfollowCandidates={unfollowCandidates}
+        followHistoryVersion={followHistoryVersion}
+        onSyncFollowHistory={handleSyncFollowHistory}
+        onTrackFollow={handleTrackFollow}
+        onRetryRatioFetch={handleRetryRatioFetch}
+        onBumpFollowHistory={handleBumpFollowHistory}
       ></Searching>;
       break;
     }

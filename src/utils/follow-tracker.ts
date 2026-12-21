@@ -5,8 +5,8 @@ import {
   loadFollowHistory,
 } from './follow-history-manager';
 
-const FOLLOW_URL_PATTERN = /\/web\/friendships\/(\d+)\/follow\/?/;
-const UNFOLLOW_URL_PATTERN = /\/web\/friendships\/(\d+)\/unfollow\/?/;
+const FOLLOW_URL_PATTERN = /\/(?:web\/friendships\/(\d+)\/follow|api\/v1\/friendships\/create\/(\d+))\/?/;
+const UNFOLLOW_URL_PATTERN = /\/(?:web\/friendships\/(\d+)\/unfollow|api\/v1\/friendships\/destroy\/(\d+))\/?/;
 
 let trackerInstalled = false;
 const historyChangeListeners = new Set<() => void>();
@@ -24,7 +24,7 @@ function extractUserIdFromUrl(url: string, pattern: RegExp): string | null {
   try {
     const path = url.startsWith('http') ? new URL(url).pathname : url;
     const match = path.match(pattern);
-    return match?.[1] ?? null;
+    return match?.[1] ?? match?.[2] ?? null;
   } catch {
     return null;
   }

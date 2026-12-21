@@ -1,6 +1,5 @@
-import { sleep } from './utils';
+import { instagramApiHeaders, rememberWwwClaim, sleep } from './utils';
 
-const IG_APP_ID = '936619743392459';
 const MS_DAY = 24 * 60 * 60 * 1000;
 
 function normalizeTimestamp(value: number): number {
@@ -71,9 +70,10 @@ export function estimateFollowDateFromListIndex(
 export async function fetchFriendshipFollowDate(userId: string): Promise<number | null> {
   try {
     const res = await fetch(`https://www.instagram.com/api/v1/friendships/show/${userId}/`, {
-      headers: { 'X-IG-App-ID': IG_APP_ID },
+      headers: instagramApiHeaders(),
       credentials: 'include',
     });
+    rememberWwwClaim(res);
     if (!res.ok) {
       return null;
     }
@@ -97,10 +97,11 @@ export async function fetchFriendshipFollowDatesBatch(
       const res = await fetch(
         `https://www.instagram.com/api/v1/friendships/show_many/?user_ids=${batch.join(',')}`,
         {
-          headers: { 'X-IG-App-ID': IG_APP_ID },
+          headers: instagramApiHeaders(),
           credentials: 'include',
         },
       );
+      rememberWwwClaim(res);
 
       if (res.ok) {
         const data = await res.json();
@@ -132,9 +133,10 @@ export async function fetchFriendshipFollowDatesBatch(
 export async function fetchUserInfoFollowDate(userId: string): Promise<number | null> {
   try {
     const res = await fetch(`https://www.instagram.com/api/v1/users/${userId}/info/`, {
-      headers: { 'X-IG-App-ID': IG_APP_ID },
+      headers: instagramApiHeaders(),
       credentials: 'include',
     });
+    rememberWwwClaim(res);
     if (!res.ok) {
       return null;
     }
