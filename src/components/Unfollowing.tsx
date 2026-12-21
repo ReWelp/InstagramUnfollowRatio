@@ -1,17 +1,19 @@
 import React from "react";
 import { getUnfollowLogForDisplay } from "../utils/utils";
 import { State } from "../model/state";
+import { Language, t } from "../utils/i18n";
 
 interface UnfollowingProps {
   state: State;
   handleUnfollowFilter: (e: React.ChangeEvent<HTMLInputElement>) => void;
-
+  lang: Language;
 }
 
 export const Unfollowing = (
   {
     state,
     handleUnfollowFilter,
+    lang,
   }: UnfollowingProps) => {
 
   if (state.status !== "unfollowing") {
@@ -19,10 +21,14 @@ export const Unfollowing = (
   }
 
   return (
-    <section className="flex">
+    <section className="workspace-layout">
       <aside className="app-sidebar">
+        <div className="panel-heading">
+          <span>{t(lang, "unfollowQueue")}</span>
+          <strong>{state.percentage}%</strong>
+        </div>
         <menu className="flex column grow m-clear p-clear">
-          <p>Filter</p>
+          <p>{t(lang, "filters")}</p>
           <label className="badge m-small">
             <input
               type="checkbox"
@@ -30,7 +36,7 @@ export const Unfollowing = (
               checked={state.filter.showSucceeded}
               onChange={handleUnfollowFilter}
             />
-            &nbsp;Succeeded
+            &nbsp;{t(lang, "succeeded")}
           </label>
           <label className="badge m-small">
             <input
@@ -39,15 +45,20 @@ export const Unfollowing = (
               checked={state.filter.showFailed}
               onChange={handleUnfollowFilter}
             />
-            &nbsp;Failed
+            &nbsp;{t(lang, "failed")}
           </label>
         </menu>
       </aside>
       <article className="unfollow-log-container">
+        {state.aborted && (
+          <div className="fs-large p-medium clr-red" role="alert">
+            {t(lang, state.aborted === "sessionMissing" ? "sessionTokenMissing" : "actionBlockedWarning")}
+          </div>
+        )}
         {state.unfollowLog.length === state.selectedResults.length && (
           <>
             <hr />
-            <div className="fs-large p-medium clr-green">All DONE!</div>
+            <div className="fs-large p-medium clr-green">{t(lang, "allDone")}</div>
             <hr />
           </>
         )}
@@ -55,11 +66,11 @@ export const Unfollowing = (
           (entry, index) =>
             entry.unfollowedSuccessfully ? (
               <div className="p-medium" key={entry.user.id}>
-                Unfollowed
+                {t(lang, "unfollowed")}
                 <a
                   className="clr-inherit"
                   target="_blank"
-                  href={`../${entry.user.username}`}
+                  href={`/${entry.user.username}`}
                   rel="noreferrer"
                 >
                   &nbsp;{entry.user.username}
@@ -70,7 +81,7 @@ export const Unfollowing = (
               </div>
             ) : (
               <div className="p-medium clr-red" key={entry.user.id}>
-                Failed to unfollow {entry.user.username} [{index + 1}/
+                {t(lang, "failedToUnfollow")} {entry.user.username} [{index + 1}/
                 {state.selectedResults.length}]
               </div>
             ),

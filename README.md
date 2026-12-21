@@ -1,94 +1,85 @@
 # 📱 Instagram Unfollowers
 
+[![Maintenance](https://img.shields.io/maintenance/yes/2026)](https://github.com/davidarroyo1234/InstagramUnfollowers)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 A nifty tool that lets you see who doesn't follow you back on Instagram.  
 <u>Browser-based and requires no downloads or installations!</u>
 
-## ⚠️ WARNING
-
-This version utilizes the Instagram API for better performance.  
+> ⚡ **Live Streaming & Fast Cache:** Accounts now appear dynamically on screen in real time as batches are fetched from Instagram. In addition, completed scans are cached locally so you can reload your audit instantly (0ms) without making unnecessary API calls!
 
 ## 🖥️ Desktop Usage
 
-**Where to get the code:**
-- The JavaScript code is available in this repository's `dist/dist.js` file: [dist/dist.js](https://github.com/ReWelp/InstagramUnfollowRatio/blob/main/dist/dist.js)
+1. Copy the code from: [InstagramUnfollowers Tool](https://davidarroyo1234.github.io/InstagramUnfollowers/)
+2. Press the COPY button to copy the code:
+   <br/><img src="./assets/copy_code.png" alt="Copy code button" />
+3. Go to the Instagram website and log in to your account.
+4. Open the developer console:
+   - Windows / Linux: `Ctrl + Shift + J`
+   - Mac OS: `⌘ + ⌥ + I`
+5. Paste the code into the console and press `Enter`. You'll see this interface:
+   <br/><img src="./assets/initial.png" alt="Initial screen" />
+6. Click **"Run Scan"** to start scanning (or **"⚡ Load previous scan"** to open your saved results instantly).
+7. As scanning runs, accounts appear live on screen, and follow-back status updates automatically:
+   <br/><img src="./assets/results.png" alt="Results screen" />
+8. 🤍 **Whitelist users** by clicking their profile image.
+9. 🌐 **Switch language** anytime between English, Spanish and Turkish using the `🌐 EN / ES / TR` button in the top bar.
+10. 💾 **Manage your whitelist** via Settings:
+    - Export: Save your whitelist as a JSON backup file
+    - Import: Restore or merge whitelisted users from a file
+    - Paste: Bulk-paste usernames directly into your protected whitelist
+    - Clear: Remove all users from whitelist
+    <br/><img src="./assets/settings_whitelist.png" alt="Settings screen" />
+11. ✅ **Select users** to unfollow using the checkboxes.
+12. ⚙️ **Customize script timings and language** via the "Settings" button:
+    <br/><img src="./assets/settings.png" alt="Settings screen" />
 
-**Steps to run:**
-1. Go to Instagram website and log in to your account
+## 📭 Manage Pending Follow Requests
 
-2. Open the developer console:
-   - **Chrome/Edge**: `Ctrl + Shift + J` (Windows) or `⌘ + ⌥ + J` (Mac)
-   - **Firefox**: `Ctrl + Shift + K` (Windows) or `⌘ + ⌥ + K` (Mac)
-   - **Safari**: Enable Developer Tools in Preferences, then `⌘ + ⌥ + C`
+1. Export `pending_follow_requests.json` from your Instagram data export (`connections/followers_and_following`)
+2. Drop it on the "Manage pending requests" area next to RUN
+3. Scan and select which requests to manage
+4. Optional: in the "Whitelisted" tab, select pending accounts and use ♻️ **Recycle** to cancel each request and send it again
 
-3. Copy the entire JavaScript code snippet (starts with `(()=>{"use strict"`)
-
-4. Paste the code into the console and press `Enter`
-
-5. The Instagram Unfollowers interface will appear directly on the page
-
-    <img src="./assets/initial.png" alt="Initial screen" />
-
-6. Click "RUN" to start scanning
-
-7. After scanning completes, you'll see the results:
-
-    <img src="./assets/results.png" alt="Results screen" />
-
-8. 🤍 Whitelist users by clicking their profile image
-
-9. 💾 Manage your whitelist via Settings:
-   - Export: Save your whitelist as a JSON backup file
-   - Import: Restore or merge whitelisted users from a file
-   - Clear: Remove all users from whitelist
-   
-   Your whitelist persists between sessions automatically!
-
-    <img src="./assets/settings_whitelist.png" alt="Settings screen" />
-
-10. ✅ Select users to unfollow using the checkboxes
-
-11. ⚙️ Customize script timings via the "Settings" button:
-
-    <img src="./assets/settings.png" alt="Settings screen" />
+   <br/><img src="./assets/pending_requests.png" alt="Pending requests screen" />
 
 ## 📱 Mobile Usage
 
 For Android users who want to use it on mobile:
-
 1. Download the latest version of [Eruda Android Browser](https://github.com/liriliri/eruda-android/releases/)
 2. Open Instagram web through the Eruda browser
-3. Follow the same steps as desktop (the console will be automatically available when clicking the eruda icon)
-
-## ⚡ Performance Notes
-
-- Processing time increases with the number of users to check
-- Script works on both Chromium and Firefox-based browsers
-- The script takes a few more seconds to load on mobile
-- Whitelist data is stored locally in your browser (localStorage)
+3. Follow the same steps as desktop (the console will be automatically available when clicking the Eruda icon)
 
 ## ✨ Features
 
-- 🔍 Scan and identify users who don't follow you back
-- 🤍 Whitelist system to protect specific accounts from unfollowing
-- 💾 Export/Import whitelist functionality for backup and transfer
-- ⚙️ Customizable timing settings to avoid rate limits
-- 🎨 Clean, minimalist interface inspired by Apple design
-- 📱 Fully responsive - works on desktop and mobile
-- 🔒 All data stored locally - no external servers
+- 🔍 **Scan & Detect**: Accurately identifies users who don't follow you back.
+- ⚡ **Live Progressive Streaming**: Accounts stream dynamically onto your screen as each batch arrives, eliminating blank waiting screens on large accounts.
+- ⚡ **Instant Local Cache (0ms load)**: Re-open and review previously completed audits instantly without re-scraping from scratch.
+- 🌐 **Trilingual (EN / ES / TR)**: Native English, Spanish and Turkish support with instant switching.
+- 🛡️ **Anti-Ban & Session Protection**: Uses full Instagram Web headers (`X-ASBD-ID`, `X-CSRFToken`, `XMLHttpRequest`) to prevent forced logouts and suspicious activity flags.
+- 🛡️ **Action-Block Guard**: Double-checks unfollow API responses to prevent ghost unfollows; halts the queue automatically if Instagram returns `feedback_required` to protect your account.
+- ⏳ **Smart Rate-Limit & Soft-Block Backoff**: Automatically pauses and retries if Instagram returns HTTP 429 or HTTP 400 (`feedback_required`) with exponential cooldowns instead of failing.
+- ⚠️ **Wrong-Detect Guard**: Expanded page limits supporting accounts with tens of thousands of followers, with safe lock preventing accidental unfollows if a scan is interrupted.
+- 🤍 **Persistent & Bulk Whitelist**: Protect specific accounts with local persistence, JSON export/import, and direct username list pasting.
+- 📭 **Pending Requests Manager**: Upload `pending_follow_requests.json` from your Instagram data export to review the follow requests you sent and cancel the pending ones.
+- ⚙️ **Customizable Timings**: Control request pacing to match your account safety preferences.
+- 🎨 **Apple-inspired UI**: Clean, responsive, and minimalist interface.
+- 🔒 **100% Client-Side Privacy**: All data is processed locally in your browser. No credentials or data are sent to external servers.
 
 ## 🛠️ Development
 
-- Node version: 16.14.0 (If using nvm, run `nvm use`)
-- After modifying `main.tsx`, run the "build" command to format, compress, and convert your code
-- Automatic re-building can be done using nodemon build-dev
+- Node version: Node 16+ / Node 18+ / Node 20+
+- Install dependencies: `npm install`
+- Build: `npm run build`
+- Dev server with live reload: `npm run build-dev`
+- Do not edit `public/index.html` manually: it is regenerated automatically by GitHub Actions, and PRs that modify it are rejected.
+
+---
 
 ## ⚖️ Legal & License
 
 **Disclaimer:** This tool is not affiliated, associated, authorized, endorsed by, or officially connected with Instagram.
 
-⚠️ Use at your own risk!
+⚠️ **Use at your own risk!**
 
 📜 Licensed under the [MIT License](LICENSE)
-- ✅ Free to use, copy, and modify
-- 🤝 Open source and community-friendly
-- 📋 See [LICENSE](LICENSE) file for full terms

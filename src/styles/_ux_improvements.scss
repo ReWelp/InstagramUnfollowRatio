@@ -36,7 +36,7 @@
 /* Profile Preview Hover */
 .avatar-container {
   position: relative;
-  
+
   &::after {
     content: '';
     position: absolute;
@@ -53,34 +53,6 @@
     box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.2);
   }
 
-  /* Large Preview Tooltip */
-  .avatar-preview {
-    visibility: hidden;
-    position: absolute;
-    left: 60px;
-    top: -50px;
-    z-index: 1000;
-    opacity: 0;
-    transform: scale(0.8);
-    transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
-    pointer-events: none;
-    
-    img {
-      width: 150px;
-      height: 150px;
-      border-radius: 12px;
-      border: 3px solid #fff;
-      box-shadow: 0 10px 30px rgba(0,0,0,0.5);
-      background: #262626;
-    }
-  }
-
-  &:hover .avatar-preview {
-    visibility: visible;
-    opacity: 1;
-    transform: scale(1);
-    top: -60px;
-  }
 }
 
 .iu .copy-list[title] {
@@ -88,126 +60,81 @@
   margin-left: 5px;
 }
 
-/* Ratio Badge Pulse Animation */
-@keyframes ratio-pulse {
-  0%, 100% {
-    opacity: 1;
+/* Scan warning banner */
+.iu {
+  --header-height: 4.5rem;
+
+  &.has-scan-warning {
+    --header-height: calc(4.5rem + 28px);
+
+    .app-header {
+      height: auto !important;
+      min-height: var(--header-height) !important;
+    }
+
+    .progressbar {
+      top: 28px !important;
+    }
+
+    .app-sidebar {
+      padding-top: calc(var(--header-height) + 1rem) !important;
+    }
+
+    .results-container,
+    .unfollow-log-container {
+      padding-top: var(--header-height) !important;
+    }
+
+    .tabs-container {
+      top: var(--header-height) !important;
+    }
   }
-  50% {
-    opacity: 0.6;
+
+  .app-header {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
   }
-}
 
-/* Unfollow Pulse Animation */
-@keyframes unfollow-pulse {
-  0%, 100% {
-    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7);
+  .app-header-content {
+    height: 4.5rem;
+    width: 100%;
+    box-sizing: border-box;
   }
-  50% {
-    box-shadow: 0 0 0 8px rgba(239, 68, 68, 0);
+
+  .scan-warning-banner {
+    width: 100%;
+    min-height: 32px;
+    background: rgba(245, 158, 11, 0.15);
+    border-bottom: 1px solid rgba(245, 158, 11, 0.35);
+    color: #fbbf24;
+    font-size: 12px;
+    font-weight: 500;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    letter-spacing: 0.01em;
+    padding: 4px 1rem;
+    box-sizing: border-box;
+    flex-shrink: 0;
+    text-align: center;
+    line-height: 1.2;
+
+    &.scan-incomplete-banner {
+      background: rgba(239, 68, 68, 0.2);
+      border: 1px solid rgba(239, 68, 68, 0.4);
+      color: #fca5a5;
+      border-radius: 6px;
+      margin-bottom: 12px;
+      padding: 8px 12px;
+    }
   }
-}
 
-.unfollow-pulse {
-  animation: unfollow-pulse 2s infinite;
-  border: 2px solid #ef4444 !important;
-  border-radius: 8px;
-  background: rgba(239, 68, 68, 0.06);
-}
-
-.avatar-unfollow-pulse::after {
-  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.85) !important;
-  animation: unfollow-pulse 2s infinite;
-}
-
-.unfollow-reason-badge {
-  background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
-  color: white;
-  padding: 4px 10px;
-  border-radius: 20px;
-  font-size: 11px;
-  font-weight: 600;
-  margin-left: 8px;
-  white-space: nowrap;
-  box-shadow: 0 2px 8px rgba(239, 68, 68, 0.35);
-  flex-shrink: 0;
-}
-
-.unfollow-counter {
-  color: #ef4444;
-  font-weight: 600;
-  margin-top: 4px;
-}
-
-.unfollow-badge {
-  margin-right: 4px;
-}
-
-.auto-unfollow-section {
-  padding: 4px 0 8px;
-}
-
-.auto-unfollow-hint {
-  margin: 6px 0 0;
-  font-size: 0.72rem;
-  color: rgba(255, 255, 255, 0.45);
-  line-height: 1.35;
-}
-
-.unfollow-stats {
-  margin-top: 8px;
-  padding: 8px;
-  background: rgba(239, 68, 68, 0.08);
-  border: 1px solid rgba(239, 68, 68, 0.2);
-  border-radius: 8px;
-
-  .stat-title {
-    display: block;
-    font-size: 0.65rem;
-    text-transform: uppercase;
-    color: rgba(255, 255, 255, 0.45);
-    margin-bottom: 6px;
-    letter-spacing: 0.5px;
+  .unfollow:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+    filter: grayscale(0.6);
   }
 }
 
-.unfollow-stats-grid {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 0.78rem;
-  color: rgba(255, 255, 255, 0.85);
-}
-
-.follow-tracked-label {
-  font-size: 0.72rem;
-  color: rgba(255, 255, 255, 0.45);
-  margin-top: 2px;
-}
-
-.track-follow-button {
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  color: #fff;
-  width: 28px;
-  height: 28px;
-  border-radius: 6px;
-  cursor: pointer;
-  font-size: 0.85rem;
-  font-weight: 700;
-  line-height: 1;
-  padding: 0;
-  flex-shrink: 0;
-  transition: all 0.15s ease;
-
-  &:hover {
-    background: rgba(0, 122, 255, 0.25);
-    border-color: #007aff;
-  }
-
-  &.tracked {
-    background: rgba(52, 199, 89, 0.2);
-    border-color: rgba(52, 199, 89, 0.5);
-    color: #34c759;
-  }
-}
