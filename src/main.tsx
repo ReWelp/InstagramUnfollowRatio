@@ -26,6 +26,7 @@ import {
   assertUnreachable,
   createFollowerIndex,
   deduplicateUsersById,
+  extractUserIdentities,
   fetchFriendshipsPage,
   FriendshipsListKind,
   FriendshipsPage,
@@ -33,12 +34,18 @@ import {
   getCurrentPageUnfollowers,
   getUsersForDisplay,
   InstagramApiError,
-  isUserInFollowerIndex,
+  instagramApiHeaders,
   RawFriendshipUser,
   rawFriendshipUserToUserNode,
+  rememberWwwClaim,
   sleep,
   unfollowUser,
 } from "./utils/utils";
+import {
+  classifyFollowersPage,
+  computeNonFollowers,
+  isFollowerCountPlausible,
+} from "./utils/follow-back";
 import { NotSearching } from "./components/NotSearching";
 import { State } from "./model/state";
 import { Searching } from "./components/Searching";
@@ -561,10 +568,37 @@ function App() {
       | { readonly ok: true; readonly page: FriendshipsPage }
       | { readonly ok: false; readonly blocked: boolean };
 
+    const fetchViewerFollowerCount = async (targetUserId: string): Promise<number | null> => {
+      try {
+        const res = await fetch(`https://www.instagram.com/api/v1/users/${targetUserId}/info/`, {
+          credentials: "same-origin",
+          headers: instagramApiHeaders(),
+        });
+        rememberWwwClaim(res);
+        const contentType = res.headers.get("content-type") || "";
+        if (!res.ok || !/json/i.test(contentType)) {
+          return null;
+        }
+        const data = await res.json();
+        const user = data?.user;
+        const count =
+          typeof user?.follower_count === "number"
+            ? user.follower_count
+            : typeof user?.edge_followed_by?.count === "number"
+              ? user.edge_followed_by.count
+              : null;
+        return count !== null && Number.isFinite(count) && count >= 0 ? count : null;
+      } catch (e) {
+        console.warn("Could not fetch viewer follower count:", e);
+        return null;
+      }
+    };
+
     const fetchPageWithRetry = async (
       kind: FriendshipsListKind,
       maxId?: string,
       count?: number,
+      isFirstPage: boolean = false,
     ): Promise<PageResult> => {
       let retries = 0;
       const maxRetries = 3;
@@ -572,7 +606,34 @@ function App() {
       while (true) {
         checkScanAccount();
         try {
-          return { ok: true, page: await fetchFriendshipsPage(kind, maxId, count, viewerId) };
+          const page = await fetchFriendshipsPage(kind, maxId, count, viewerId);
+          if (kind === "followers" && classifyFollowersPage(page, isFirstPage) === "retry_incomplete") {
+            if (retries < maxRetries) {
+              retries++;
+              const waitSeconds = RATE_LIMIT_COOLDOWN_SECONDS * retries;
+              for (let sec = waitSeconds; sec > 0; sec--) {
+                checkScanAccount();
+                setToast({
+                  show: true,
+                  text: t(langRef.current, "rateLimitPause", sec),
+                });
+                await sleep(1000);
+              }
+              setToast({ show: false });
+              continue;
+            }
+            console.error(
+              "Stopping followers scan early: Instagram returned an incomplete or empty page after retries.",
+              {
+                isFirstPage,
+                hasMore: page.has_more,
+                hasCursor: Boolean(page.next_max_id),
+                usersCount: page.users?.length ?? 0,
+              },
+            );
+            return { ok: false, blocked: true };
+          }
+          return { ok: true, page };
         } catch (e: any) {
           checkScanAccount();
           const status = e?.status;
@@ -653,7 +714,13 @@ function App() {
 
       // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
       while (true) {
-        const result = await fetchPageWithRetry(kind, maxId, timingsRef.current.usersPerSearchCycle);
+        const isFirstPage = pagesFetched === 0;
+        const result = await fetchPageWithRetry(
+          kind,
+          maxId,
+          timingsRef.current.usersPerSearchCycle,
+          isFirstPage,
+        );
         checkScanAccount();
         if (!result.ok) {
           console.error(`Stopping ${kind} scan early.`);
@@ -666,9 +733,19 @@ function App() {
           return false;
         }
 
-        const hasMore = Boolean(page.next_max_id) && page.has_more !== false;
-        if (!hasMore || pageUsers.length === 0) {
-          return true;
+        if (kind === "followers") {
+          const action = classifyFollowersPage(page, isFirstPage);
+          if (action === "complete") {
+            return true;
+          }
+          if (action !== "continue") {
+            return false;
+          }
+        } else {
+          const hasMore = Boolean(page.next_max_id) && page.has_more !== false;
+          if (!hasMore || pageUsers.length === 0) {
+            return true;
+          }
         }
 
         pagesFetched += 1;
@@ -704,11 +781,17 @@ function App() {
       // Phase 1: Retrieve and index all of the viewer's followers.
       // We dual-index by ID and normalized lowercase username to guarantee zero false positives.
       const followerIndex = createFollowerIndex();
+      const uniqueFollowerKeys = new Set<string>();
       let followersCount = 0;
 
       const indexFollowersPage = async (pageUsers: readonly RawFriendshipUser[]): Promise<boolean> => {
         for (const user of pageUsers) {
           addFollowerToIndex(followerIndex, user);
+          const { ids } = extractUserIdentities(user);
+          const primaryKey = ids[0] ?? "";
+          if (primaryKey) {
+            uniqueFollowerKeys.add(primaryKey);
+          }
           followersCount++;
         }
 
@@ -754,6 +837,29 @@ function App() {
         return;
       }
 
+      // Count sanity check (at most 1 extra request per scan; fails open when count is unknown).
+      const expectedFollowerCount = await fetchViewerFollowerCount(viewerId);
+      checkScanAccount();
+      if (expectedFollowerCount === null) {
+        console.warn("Could not read viewer follower count; skipping count sanity check (fail open).");
+      } else if (!isFollowerCountPlausible(uniqueFollowerKeys.size, expectedFollowerCount)) {
+        console.error(
+          `Stopping scan: indexed ${uniqueFollowerKeys.size} followers, expected ~${expectedFollowerCount}.`,
+        );
+        setState(prevState =>
+          prevState.status === "scanning"
+            ? { ...prevState, isScanningActive: false, scanIncomplete: true }
+            : prevState,
+        );
+        setToast({
+          show: true,
+          text: t(langRef.current, "scanFailedFollowers"),
+        });
+        return;
+      }
+
+      const uniqueFollowerIdEntries = Array.from(followerIndex.ids, id => ({ id }));
+
       // Mark Phase 1 complete at 50%
       setState(prevState =>
         prevState.status === "scanning"
@@ -761,25 +867,21 @@ function App() {
           : prevState,
       );
 
-      // Phase 2: Walk the viewer's following list and check each against the follower index.
-      // Accounts not in the index genuinely do not follow back and are progressively streamed to UI.
-      const nonFollowers: UserNode[] = [];
+      // Phase 2: Walk the viewer's following list and classify via computeNonFollowers
+      // (with upstream's lowercase username fallback to protect against mismatched ids).
+      const allFollowingNodes: UserNode[] = [];
       const seenNonFollowerIds = new Set<string>();
       let checkedCount = 0;
 
       const checkFollowingPage = async (pageUsers: readonly RawFriendshipUser[]): Promise<boolean> => {
-        const nonFollowersBatch: UserNode[] = [];
+        const pageNodes = pageUsers.map(user => preloadCachedRatio(rawFriendshipUserToUserNode(user, false)));
+        allFollowingNodes.push(...pageNodes);
+        checkedCount += pageUsers.length;
 
-        for (const user of pageUsers) {
-          const followsViewer = isUserInFollowerIndex(followerIndex, user);
-          if (!followsViewer) {
-            nonFollowersBatch.push(preloadCachedRatio(rawFriendshipUserToUserNode(user, false)));
-          }
-          checkedCount++;
-        }
-
+        const nonFollowersBatch = computeNonFollowers(uniqueFollowerIdEntries, pageNodes).filter(
+          user => !(user.username && followerIndex.usernames.has(user.username.trim().toLowerCase())),
+        );
         const newNonFollowersBatch = deduplicateUsersById(nonFollowersBatch, seenNonFollowerIds);
-        nonFollowers.push(...newNonFollowersBatch);
         const followingProgress = Math.min(99, 50 + Math.round(50 * (1 - 1 / (1 + checkedCount / 150))));
 
         setState(prevState =>
@@ -819,9 +921,12 @@ function App() {
         return;
       }
 
+      const nonFollowers = computeNonFollowers(uniqueFollowerIdEntries, allFollowingNodes).filter(
+        user => !(user.username && followerIndex.usernames.has(user.username.trim().toLowerCase())),
+      );
       const scanIsComplete = followingCompleted;
 
-      if (scanIsComplete || nonFollowers.length > 0) {
+      if (scanIsComplete) {
         saveCachedScanResults(nonFollowers, viewerId);
         setCachedScan({ results: nonFollowers, timestamp: Date.now() });
       }
