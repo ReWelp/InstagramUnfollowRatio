@@ -787,6 +787,8 @@ function App() {
     ): Promise<boolean> => {
       let maxId: string | undefined;
       let pagesFetched = 0;
+      let consecutiveEmptyFollowersPages = 0;
+      const MAX_CONSECUTIVE_EMPTY_FOLLOWERS_PAGES = 5;
 
       // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
       while (true) {
@@ -816,6 +818,20 @@ function App() {
           }
           if (action !== "continue") {
             return false;
+          }
+          if (pageUsers.length === 0) {
+            consecutiveEmptyFollowersPages += 1;
+            console.info(
+              `Instagram returned an empty followers page (${consecutiveEmptyFollowersPages}/${MAX_CONSECUTIVE_EMPTY_FOLLOWERS_PAGES}) with a continuation cursor; advancing to next_max_id.`,
+            );
+            if (consecutiveEmptyFollowersPages >= MAX_CONSECUTIVE_EMPTY_FOLLOWERS_PAGES) {
+              console.error(
+                `Stopping followers scan early: ${consecutiveEmptyFollowersPages} consecutive empty pages with cursor.`,
+              );
+              return false;
+            }
+          } else {
+            consecutiveEmptyFollowersPages = 0;
           }
         } else {
           const hasMore = Boolean(page.next_max_id) && page.has_more !== false;

@@ -39,22 +39,17 @@ export function computeNonFollowers<T extends FollowBackUser>(
 
 // Strict continuation classifier for the followers walk:
 // - has_more === true without a next_max_id cursor => "retry_incomplete" (H1a)
-// - empty page (first or non-first) with has_more === true or a cursor => "retry_incomplete" (H1b)
-// - empty page with has_more !== true and no cursor => "complete" (exact multiple of page size or 0 followers)
-// - non-empty page with cursor and has_more !== false => "continue"
-// - otherwise => "complete" (real last page with no cursor or has_more === false)
+// - cursor present and has_more !== false (even if users is empty — Instagram can return
+//   an empty intermediate page with a valid next_max_id) => "continue"
+// - otherwise => "complete" (empty page without cursor, or real last page with no cursor / has_more === false)
 export function classifyFollowersPage(
   page: FollowersPageShape,
   _isFirstPage: boolean,
 ): FollowersPageAction {
-  const usersLength = page.users ? page.users.length : 0;
   const hasCursor = Boolean(page.next_max_id);
 
   if (page.has_more === true && !hasCursor) {
     return "retry_incomplete";
-  }
-  if (usersLength === 0) {
-    return page.has_more === true || hasCursor ? "retry_incomplete" : "complete";
   }
   if (hasCursor && page.has_more !== false) {
     return "continue";

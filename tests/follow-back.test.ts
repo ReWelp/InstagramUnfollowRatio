@@ -80,11 +80,16 @@ test('classifyFollowersPage: has_more===true without cursor retries incomplete',
 });
 
 test('classifyFollowersPage: empty page behavior across has_more and isFirstPage', () => {
-  // has_more === true: always retry_incomplete (with or without cursor)
+  // has_more === true without cursor: always retry_incomplete
   for (const isFirstPage of [true, false]) {
     assert.equal(classifyFollowersPage({ users: [], has_more: true }, isFirstPage), 'retry_incomplete');
-    assert.equal(classifyFollowersPage({ users: [], has_more: true, next_max_id: 'c1' }, isFirstPage), 'retry_incomplete');
     assert.equal(classifyFollowersPage({ has_more: true }, isFirstPage), 'retry_incomplete');
+    assert.equal(isFollowersWalkComplete({ users: [], has_more: true }, isFirstPage), false);
+  }
+
+  // Empty page WITH cursor and has_more === true (real live Instagram response): continue via next_max_id
+  for (const isFirstPage of [true, false]) {
+    assert.equal(classifyFollowersPage({ users: [], has_more: true, next_max_id: 'c1' }, isFirstPage), 'continue');
     assert.equal(isFollowersWalkComplete({ users: [], has_more: true, next_max_id: 'c1' }, isFirstPage), false);
   }
 
@@ -102,10 +107,10 @@ test('classifyFollowersPage: empty page behavior across has_more and isFirstPage
     assert.equal(classifyFollowersPage({ users: undefined }, isFirstPage), 'complete');
   }
 
-  // Empty page with cursor (has_more !== true): retry_incomplete
-  assert.equal(classifyFollowersPage({ users: [], next_max_id: 'c1' }, false), 'retry_incomplete');
+  // Empty page with cursor and has_more !== false: continue (caller guards stuck cursor + consecutive empties)
+  assert.equal(classifyFollowersPage({ users: [], next_max_id: 'c1' }, false), 'continue');
   assert.equal(isFollowersWalkComplete({ users: [], next_max_id: 'c1' }, false), false);
-  assert.equal(classifyFollowersPage({ users: [], next_max_id: 'c1' }, true), 'retry_incomplete');
+  assert.equal(classifyFollowersPage({ users: [], next_max_id: 'c1' }, true), 'continue');
 });
 
 test('classifyFollowersPage: non-empty pages continue vs complete', () => {
