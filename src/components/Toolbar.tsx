@@ -7,6 +7,7 @@ import { Timings } from "../model/timings";
 import { Logo } from "./icons/Logo";
 import { UserNode } from "../model/user";
 import { Language, t } from "../utils/i18n";
+import { applyCustomFilters, CustomScanFilter } from "../ratio";
 
 interface ToolBarProps {
   isActiveProcess: boolean;
@@ -20,6 +21,8 @@ interface ToolBarProps {
   onWhitelistUpdate: (users: readonly UserNode[]) => void;
   lang: Language;
   onLanguageChange: (lang: Language) => void;
+  customFilter?: CustomScanFilter;
+  autoUnfollowIds?: ReadonlySet<string>;
 }
 
 export const Toolbar = ({
@@ -34,6 +37,8 @@ export const Toolbar = ({
   onWhitelistUpdate,
   lang,
   onLanguageChange,
+  customFilter,
+  autoUnfollowIds,
 }: ToolBarProps) => {
 
   const [settingMenu, setSettingMenu] = useState(false);
@@ -43,6 +48,17 @@ export const Toolbar = ({
   if (state.status === "cancelling") {
     return null;
   }
+
+  const getFilteredUsers = (scanState: Extract<State, { status: "scanning" }>): readonly UserNode[] => {
+    const displayed = getUsersForDisplay(
+      scanState.results,
+      scanState.whitelistedResults,
+      scanState.currentTab,
+      scanState.searchTerm,
+      scanState.filter,
+    );
+    return customFilter ? applyCustomFilters(displayed, customFilter, autoUnfollowIds) : displayed;
+  };
 
   return (
     <header className="app-header">
@@ -93,14 +109,8 @@ export const Toolbar = ({
               switch (state.status) {
                 case "scanning":
                   return copyListToClipboard(
-                    getUsersForDisplay(
-                      state.results,
-                      state.whitelistedResults,
-                      state.currentTab,
-                      state.searchTerm,
-                      state.filter,
-                    ),
-                    t(lang, "copiedToClipboard")
+                    getFilteredUsers(state),
+                    t(lang, "copiedToClipboard"),
                   );
                 case "initial":
                 case "unfollowing":
@@ -118,7 +128,7 @@ export const Toolbar = ({
             title={t(lang, "exportJson")}
             onClick={() => {
               if (state.status === "scanning") {
-                exportToJSON(getUsersForDisplay(state.results, state.whitelistedResults, state.currentTab, state.searchTerm, state.filter));
+                exportToJSON(getFilteredUsers(state));
               }
             }}
             disabled={state.status !== "scanning"}
@@ -130,7 +140,7 @@ export const Toolbar = ({
             title={t(lang, "exportCsv")}
             onClick={() => {
               if (state.status === "scanning") {
-                exportToCSV(getUsersForDisplay(state.results, state.whitelistedResults, state.currentTab, state.searchTerm, state.filter));
+                exportToCSV(getFilteredUsers(state));
               }
             }}
             disabled={state.status !== "scanning"}
@@ -190,7 +200,7 @@ export const Toolbar = ({
                 disabled={Boolean(state.isScanningActive)}
                 checked={
                   (() => {
-                    const displayed = getUsersForDisplay(state.results, state.whitelistedResults, state.currentTab, state.searchTerm, state.filter);
+                    const displayed = getFilteredUsers(state);
                     const pageUsers = getCurrentPageUnfollowers(displayed, state.page);
                     return pageUsers.length > 0 && pageUsers.every(u => state.selectedResults.some(s => s.id === u.id));
                   })()
@@ -210,13 +220,7 @@ export const Toolbar = ({
                 disabled={Boolean(state.isScanningActive)}
                 checked={
                   (() => {
-                    const displayed = getUsersForDisplay(
-                      state.results,
-                      state.whitelistedResults,
-                      state.currentTab,
-                      state.searchTerm,
-                      state.filter,
-                    );
+                    const displayed = getFilteredUsers(state);
                     return displayed.length > 0 && displayed.every(u => state.selectedResults.some(s => s.id === u.id));
                   })()
                 }

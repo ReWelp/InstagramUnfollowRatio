@@ -205,6 +205,24 @@ function App() {
   scanResultsRef.current = state.status === "scanning" ? state.results : [];
   const scanCompletedLiveRef = React.useRef(false);
   const ratioEnrichingRef = React.useRef(false);
+  const followSyncingRef = React.useRef(false);
+  const manualOpGenRef = React.useRef(0);
+
+  // Cancel any in-flight manual ratio/sync operations on status transition or unmount,
+  // and reset custom filters when returning to the initial screen (e.g. via logo click).
+  useEffect(() => {
+    if (state.status !== "scanning") {
+      manualOpGenRef.current += 1;
+    }
+    if (state.status === "initial") {
+      setCustomFilter(DEFAULT_CUSTOM_SCAN_FILTER);
+    }
+    return () => {
+      if (state.status === "scanning") {
+        manualOpGenRef.current += 1;
+      }
+    };
+  }, [state.status]);
 
   // Track follows/unfollows made on Instagram while this script runs.
   useEffect(() => {
@@ -276,6 +294,8 @@ function App() {
       return;
     }
     scanCompletedLiveRef.current = false;
+    manualOpGenRef.current += 1;
+    setCustomFilter(DEFAULT_CUSTOM_SCAN_FILTER);
     const whitelistedResults = loadWhitelist();
     setState({
       status: "scanning",
@@ -304,6 +324,8 @@ function App() {
       return;
     }
     if (isLocalPreview) {
+      manualOpGenRef.current += 1;
+      setCustomFilter(DEFAULT_CUSTOM_SCAN_FILTER);
       const previewUsers = _getPreviewUsers();
       setState({
         status: "scanning",
@@ -350,6 +372,8 @@ function App() {
       await sleep(2500);
     }
     scanCompletedLiveRef.current = false;
+    manualOpGenRef.current += 1;
+    setCustomFilter(DEFAULT_CUSTOM_SCAN_FILTER);
     const whitelistedResults = loadWhitelist();
     setState({
       status: "scanning",
@@ -426,11 +450,11 @@ function App() {
 
   const handleCustomFilterChange = (next: CustomScanFilter, clearSelection = false) => {
     setCustomFilter(next);
-    if (clearSelection && state.status === "scanning") {
+    if (state.status === "scanning") {
       setState({
         ...state,
         page: 1,
-        selectedResults: [],
+        ...(clearSelection ? { selectedResults: [] } : {}),
       });
     }
   };
@@ -1190,29 +1214,59 @@ function App() {
     if (state.status !== "scanning" || state.results.length === 0 || state.scanIncomplete) {
       return;
     }
-
-    setToast({ show: true, text: "Syncing follow dates…" });
-    const added = await syncFollowHistoryFromFollowingList(
-      state.results,
-      Date.now(),
-      progress => {
-        setToast({
-          show: true,
-          text: `${progress.phase} (${progress.current}/${progress.total})`,
-        });
-      },
-    );
-
-    // Do NOT prune follow history to state.results: upstream results contain only non-followers.
-    const recentFollows = getRecentFollows(96);
-    if (recentFollows.length > 0) {
-      await enrichFollowHistoryWithPosts(recentFollows, () => {
-        setFollowHistoryVersion(prev => prev + 1);
+    if (isLocalPreview) {
+      setToast({ show: true, text: "Follow date sync is disabled in local preview." });
+      return;
+    }
+    const blockedUntil = getBlockedUntil();
+    if (blockedUntil > Date.now()) {
+      setToast({
+        show: true,
+        text: t(langRef.current, "rateLimitPause", Math.ceil((blockedUntil - Date.now()) / 1000)),
       });
+      return;
+    }
+    if (followSyncingRef.current) {
+      setToast({ show: true, text: "Follow date sync is already in progress." });
+      return;
     }
 
-    setFollowHistoryVersion(prev => prev + 1);
-    setToast({ show: true, text: `Synced ${added} follow date(s).` });
+    followSyncingRef.current = true;
+    const opGen = manualOpGenRef.current;
+    const isCancelled = () => opGen !== manualOpGenRef.current;
+
+    try {
+      setToast({ show: true, text: "Syncing follow dates…" });
+      const added = await syncFollowHistoryFromFollowingList(
+        state.results,
+        Date.now(),
+        progress => {
+          if (isCancelled()) return;
+          setToast({
+            show: true,
+            text: `${progress.phase} (${progress.current}/${progress.total})`,
+          });
+        },
+      );
+
+      if (isCancelled()) return;
+
+      // Do NOT prune follow history to state.results: upstream results contain only non-followers.
+      const recentFollows = getRecentFollows(96);
+      if (recentFollows.length > 0) {
+        await enrichFollowHistoryWithPosts(recentFollows, () => {
+          if (isCancelled()) return;
+          setFollowHistoryVersion(prev => prev + 1);
+        });
+      }
+
+      if (isCancelled()) return;
+
+      setFollowHistoryVersion(prev => prev + 1);
+      setToast({ show: true, text: `Synced ${added} follow date(s).` });
+    } finally {
+      followSyncingRef.current = false;
+    }
   };
 
   const handleTrackFollow = (user: UserNode) => {
@@ -1233,13 +1287,34 @@ function App() {
     if (state.status !== "scanning" || state.results.length === 0 || state.scanIncomplete) {
       return;
     }
+    if (isLocalPreview) {
+      setToast({ show: true, text: "Ratio fetching is disabled in local preview." });
+      return;
+    }
+    const blockedUntil = getBlockedUntil();
+    if (blockedUntil > Date.now()) {
+      setToast({
+        show: true,
+        text: t(langRef.current, "rateLimitPause", Math.ceil((blockedUntil - Date.now()) / 1000)),
+      });
+      return;
+    }
+    if (ratioEnrichingRef.current) {
+      setToast({ show: true, text: "Ratio fetch is already in progress." });
+      return;
+    }
     const missing = state.results.filter(u => needsRatioRefresh(u)).length;
     if (missing === 0) {
       setToast({ show: true, text: "⚡ All profiles already have ratio data (served from cache)." });
       return;
     }
+    const opGen = manualOpGenRef.current;
+    const isCancelled = () => opGen !== manualOpGenRef.current;
     setToast({ show: true, text: `Retrying ratios for ${missing} profiles…` });
-    const ratioResult = await enrichWithRatioData(() => false);
+    const ratioResult = await enrichWithRatioData(isCancelled);
+    if (isCancelled()) {
+      return;
+    }
     if (ratioResult.rateLimited) {
       setToast({
         show: true,
@@ -1406,6 +1481,7 @@ function App() {
   }
 
   const showScanWarning = state.status === "scanning" && state.results.length === 0;
+  const autoUnfollowIds = new Set(unfollowCandidates.map(c => c.user.id));
 
   return (
     <main id="main" role="main" className={`iu ${showScanWarning ? "has-scan-warning" : ""}`}>
@@ -1422,6 +1498,8 @@ function App() {
           onWhitelistUpdate={onWhitelistUpdate}
           lang={lang}
           onLanguageChange={handleLanguageChange}
+          customFilter={customFilter}
+          autoUnfollowIds={autoUnfollowIds}
         ></Toolbar>
 
         {markup}
