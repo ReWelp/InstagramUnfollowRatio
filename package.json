@@ -1,5 +1,6 @@
 {
   "scripts": {
+    "test": "node --test tests/*.test.ts",
     "webpack-build": "webpack --mode production",
     "build-dev": "npm run build && webpack serve --mode development",
     "build-prod": "npm run webpack-build && webpack serve --mode production",
