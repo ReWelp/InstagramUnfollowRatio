@@ -87,3 +87,23 @@ export function isFollowerCountPlausible(
   }
   return indexedCount >= expectedCount * minRatio;
 }
+
+// Parses a follower count from an Instagram profile og:description meta string
+// (e.g. "623 Followers, 540 Following, 12 Posts - ..."). Returns null if not found.
+export function parseFollowerCountFromOgDescription(content: string | null | undefined): number | null {
+  if (!content) {
+    return null;
+  }
+  const match = content.match(/\b([\d.,]+)\s*([KMB])?\s+Followers\b/i);
+  if (!match) {
+    return null;
+  }
+  const suffix = (match[2] ?? "").toUpperCase();
+  const normalized = suffix ? match[1].replace(/,/g, "") : match[1].replace(/,/g, "").replace(/\./g, "");
+  const num = Number.parseFloat(normalized);
+  if (!Number.isFinite(num) || num < 0) {
+    return null;
+  }
+  const multiplier = suffix === "B" ? 1_000_000_000 : suffix === "M" ? 1_000_000 : suffix === "K" ? 1_000 : 1;
+  return Math.round(num * multiplier);
+}

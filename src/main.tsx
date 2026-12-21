@@ -34,10 +34,8 @@ import {
   getCurrentPageUnfollowers,
   getUsersForDisplay,
   InstagramApiError,
-  instagramApiHeaders,
   RawFriendshipUser,
   rawFriendshipUserToUserNode,
-  rememberWwwClaim,
   sleep,
   unfollowUser,
 } from "./utils/utils";
@@ -45,6 +43,7 @@ import {
   classifyFollowersPage,
   computeNonFollowers,
   isFollowerCountPlausible,
+  parseFollowerCountFromOgDescription,
 } from "./utils/follow-back";
 import { NotSearching } from "./components/NotSearching";
 import { State } from "./model/state";
@@ -594,78 +593,20 @@ function App() {
       | { readonly ok: true; readonly page: FriendshipsPage }
       | { readonly ok: false; readonly blocked: boolean };
 
-    type ViewerCountResult =
-      | { readonly ok: true; readonly count: number | null }
-      | { readonly ok: false; readonly blocked: boolean; readonly warning?: string };
-
-    const fetchViewerFollowerCount = async (targetUserId: string): Promise<ViewerCountResult> => {
-      const pageGuard = recordScanPage();
-      if (!pageGuard.ok) {
-        return {
-          ok: false,
-          blocked: false,
-          warning: pageGuard.warning ?? t(langRef.current, "rateLimitPause", Math.ceil(pageGuard.extraDelayMs / 1000)),
-        };
-      }
-      if (pageGuard.extraDelayMs > 0) {
-        const steps = Math.ceil(pageGuard.extraDelayMs / 1000);
-        for (let i = 0; i < steps; i++) {
-          checkScanAccount();
-          await sleep(Math.min(1000, pageGuard.extraDelayMs - i * 1000));
-        }
-      }
-
-      await paceRequest();
-      checkScanAccount();
-
+    // Zero-request DOM reader: avoids hitting /api/v1/users/{id}/info/ (which Instagram
+    // aggressively rate-limits with 429 text/html right after a followers walk).
+    // Only trusts og:description when al:ios:url confirms the page belongs to viewerId.
+    const readViewerFollowerCountFromDom = (targetUserId: string): number | null => {
       try {
-        const res = await fetch(
-          `https://www.instagram.com/api/v1/users/${encodeURIComponent(targetUserId)}/info/`,
-          {
-            credentials: "same-origin",
-            headers: instagramApiHeaders(),
-          },
-        );
-        rememberWwwClaim(res);
-        const contentType = res.headers.get("content-type") || "";
-        const text = await res.text().catch(() => "");
-        const isThrottleOrBlock =
-          res.status === 429 ||
-          !/json/i.test(contentType) ||
-          /feedback_required|checkpoint|login_required|rate limit|please wait/i.test(text);
-        if (isThrottleOrBlock) {
-          console.error("Viewer follower count check throttled/blocked:", res.status, contentType);
-          setBlockedUntil(Date.now() + BLOCKED_COOLDOWN_MS);
-          return { ok: false, blocked: true };
+        const iosUrl = document.querySelector('meta[property="al:ios:url"]')?.getAttribute("content") ?? "";
+        const idMatch = iosUrl.match(/[?&]id=(\d+)/);
+        if (!idMatch || idMatch[1] !== targetUserId) {
+          return null;
         }
-        if (!res.ok) {
-          return { ok: true, count: null };
-        }
-        let data: any;
-        try {
-          data = JSON.parse(text);
-        } catch {
-          console.error("Viewer follower count check returned invalid JSON.");
-          setBlockedUntil(Date.now() + BLOCKED_COOLDOWN_MS);
-          return { ok: false, blocked: true };
-        }
-        const user = data?.user;
-        const count =
-          typeof user?.follower_count === "number"
-            ? user.follower_count
-            : typeof user?.edge_followed_by?.count === "number"
-              ? user.edge_followed_by.count
-              : null;
-        return {
-          ok: true,
-          count: count !== null && Number.isFinite(count) && count >= 0 ? count : null,
-        };
-      } catch (e) {
-        if (e === scanAccountChanged) {
-          throw e;
-        }
-        console.warn("Could not fetch viewer follower count:", e);
-        return { ok: true, count: null };
+        const ogDescription = document.querySelector('meta[property="og:description"]')?.getAttribute("content");
+        return parseFollowerCountFromOgDescription(ogDescription);
+      } catch {
+        return null;
       }
     };
 
@@ -955,16 +896,11 @@ function App() {
           return;
         }
       } else {
-        // Count sanity check (at most 1 extra request per scan; fails open only on benign unknown count).
-        const viewerCountResult = await fetchViewerFollowerCount(viewerId);
-        checkScanAccount();
-        if (!viewerCountResult.ok) {
-          abortFollowersScan(viewerCountResult.warning);
-          return;
-        }
-        const expectedFollowerCount = viewerCountResult.count;
+        console.info(`Followers scan complete: indexed ${uniqueFollowerKeys.size} unique followers.`);
+        // Zero-request DOM sanity check (fails open if page isn't viewer's own profile / meta missing).
+        const expectedFollowerCount = readViewerFollowerCountFromDom(viewerId);
         if (expectedFollowerCount === null) {
-          console.warn("Could not read viewer follower count; skipping count sanity check (fail open).");
+          console.info("Viewer follower count unavailable in page meta; skipping count sanity check.");
         } else if (!isFollowerCountPlausible(uniqueFollowerKeys.size, expectedFollowerCount)) {
           console.error(
             `Stopping scan: indexed ${uniqueFollowerKeys.size} followers, expected ~${expectedFollowerCount}.`,

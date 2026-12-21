@@ -8,6 +8,7 @@ import {
   classifyFollowersPage,
   isFollowersWalkComplete,
   isFollowerCountPlausible,
+  parseFollowerCountFromOgDescription,
 } from '../src/utils/follow-back.ts';
 
 const u = (id: string | number, username = 'u' + id) => ({ id, username });
@@ -161,4 +162,18 @@ test('isFollowerCountPlausible: respects custom minRatio and maxMissingTolerance
   assert.equal(isFollowerCountPlausible(7, 10, 0.95, 2), false);
   assert.equal(isFollowerCountPlausible(80, 100, 0.8, 5), true);
   assert.equal(isFollowerCountPlausible(79, 100, 0.8, 5), false);
+});
+
+// ─── parseFollowerCountFromOgDescription ─────────────────────────────────────
+
+test('parseFollowerCountFromOgDescription: parses plain, grouped, and compact counts', () => {
+  assert.equal(parseFollowerCountFromOgDescription('623 Followers, 540 Following, 12 Posts - See Instagram photos'), 623);
+  assert.equal(parseFollowerCountFromOgDescription('1,234 Followers, 300 Following'), 1234);
+  assert.equal(parseFollowerCountFromOgDescription('1.234 Followers, 300 Following'), 1234);
+  assert.equal(parseFollowerCountFromOgDescription('1.5K Followers, 200 Following'), 1500);
+  assert.equal(parseFollowerCountFromOgDescription('12K Followers, 200 Following'), 12000);
+  assert.equal(parseFollowerCountFromOgDescription('2.3M Followers, 10 Following'), 2300000);
+  assert.equal(parseFollowerCountFromOgDescription('No follower count here'), null);
+  assert.equal(parseFollowerCountFromOgDescription(null), null);
+  assert.equal(parseFollowerCountFromOgDescription(''), null);
 });
